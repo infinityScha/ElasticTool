@@ -1,10 +1,17 @@
 using QuadGK
 
+# TODO: carefully reimplement cholesterol.
+
 # resolution-breaking penalty
-const k_min = 5.0e3
-const k_min2 = 1.0e3
+@static if IS_PLANAR
+    const k_min = 1.0e2
+    const k_min2 = 5.0
+else
+    const k_min = 5.0e3
+    const k_min2 = 1.0e3
+end
 # wall at R~0 for cylindrical symmetry
-const R_min = 0.1
+const R_min = 0.3
 # auxiliary variable gradient penalty coefficiect to give the correct boundary width
 const A = 2.0 * (DOMAINS_WIDTH/π) * (DOMAINS_WIDTH/π)
 const LINE_TENSION_FIX = LINE_TENSION * 4.0 / DOMAINS_WIDTH
@@ -62,12 +69,33 @@ function update!(vol_patch::VolumePatch)
     area_ = 0.0
     Φ_ = 0.0
     
+
+    GC.enable(false) # STOP the GC before threads start
+
     @threads for vol_elem in vol_patch.vol_elems
         update!(vol_elem)
     end
 
+    GC.enable(true) # RE-ENABLE the GC after threads end
+
+    if HAS_CHOL
+        # add only the partial volume of the cholesterol (or the main component)
+        if vol_patch.chol_patches
+            for vol_elem in vol_patch.vol_elems
+                vol += vol_elem.volume * vol_elem.energy[11]
+            end
+        else
+            for vol_elem in vol_patch.vol_elems
+                vol += vol_elem.volume * (1.0 - vol_elem.energy[11])
+            end
+        end
+    else
+        for vol_elem in vol_patch.vol_elems
+            vol += vol_elem.volume
+        end
+    end
+
     for vol_elem in vol_patch.vol_elems
-        vol += vol_elem.volume
         area_ += vol_elem.energy[10]
         Φ_ += vol_elem.energy[11]*vol_elem.energy[10]
         en += vol_elem.energy[1]
@@ -174,6 +202,10 @@ function calc_volume(coords::Vector{Coordinate{VolumePatch,VolumeElement{VolumeP
         vol *= π / 3.0
     end
 
+    #if vol > 0 && n > 2
+    #    println("WARNING: volume is negative, this is not expected for a volume element...")
+    #end
+
     return -vol
 end
 
@@ -185,10 +217,34 @@ function calc_volume(vol_elem::VolumeElement{VolumePatch})
     return length(vol_elem.coords) > 4 ? calc_volume(vol_elem.coords[1:4]) : calc_volume(vol_elem.coords)
 end
 
+function _make_Φ_arr_and_calc_mean_Φ(coords::Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}})
+    Φ₊_arr = length(coords) > 4 ? [coord_.Φ₊ for coord_ in coords[5:end]] : Float64[]
+    pushfirst!(Φ₊_arr, coords[1].Φ₊)
+    push!(Φ₊_arr, coords[2].Φ₊)
+    Φ_arr = [Φ(Φ₊_) for Φ₊_ in Φ₊_arr]
+    mean_Φ = 0.5 * (Φ_arr[1] + Φ_arr[end])
+    return Φ₊_arr, Φ_arr, mean_Φ
+end
+
 function calc_energy(vol_elem::VolumeElement{VolumePatch}, ; only_Φ::Bool=false)
     coords = vol_elem.coords
 
-    # check if the volume element is of a water patch, these most have 3 coordinates only
+    # check if the volume element has 2 coordinates but its patch is a area tension patch
+    if length(coords) == 2 && vol_elem.vol_patch.constrain_s && !vol_elem.vol_patch.constrain_v
+        γₙ = vol_elem.vol_patch.μᵥ
+        tau_ = SVector{2,Float64}(coords[2].r - coords[1].r, coords[2].z - coords[1].z)
+        @static if IS_PLANAR
+            r = 1.0
+        else
+            r = 0.5 * (coords[1].r + coords[2].r)
+        end
+        Δs = norm(tau_)
+        a = Δs * r
+        stretching = γₙ * a
+        return stretching, 0.0, 0.0, 0.0, stretching, 0.0, 0.0, 0.0, Δs, Δs, 0.0
+    end
+
+    # check if the volume element is of a water patch, it should have only 2 coordinates
     if length(coords) < 4
         return 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.5
     end
@@ -228,11 +284,7 @@ function calc_energy(vol_elem::VolumeElement{VolumePatch}, ; only_Φ::Bool=false
     Δsing = 0.0
     mean_Φ = 0.5
     if vol_elem.vol_patch.use_Φ
-        Φ₊_arr = length(coords) > 4 ? [coord_.Φ₊ for coord_ in coords[5:end]] : Float64[]
-        pushfirst!(Φ₊_arr, coords[1].Φ₊)
-        push!(Φ₊_arr, coords[2].Φ₊)
-        Φ_arr = [Φ(Φ₊_) for Φ₊_ in Φ₊_arr]
-        mean_Φ = 0.5 * (Φ_arr[1] + Φ_arr[end])
+        Φ₊_arr, Φ_arr, mean_Φ = _make_Φ_arr_and_calc_mean_Φ(coords)
         κ  = (1.0 - mean_Φ) * κ + mean_Φ * vol_elem.vol_patch.κᴵ
         Jₛ = (1.0 - mean_Φ) * Jₛ + mean_Φ * vol_elem.vol_patch.Jₛᴵ
         κᵍ = (1.0 - mean_Φ) * κᵍ + mean_Φ * vol_elem.vol_patch.κᵍᴵ
@@ -269,7 +321,12 @@ function calc_energy(vol_elem::VolumeElement{VolumePatch}, ; only_Φ::Bool=false
         else
             Φ₀ = vol_elem.vol_patch.Φ₀
             ∇Φ = (Φ_arr[end] - Φ_arr[1]) / Δs
-            Φing = (mean_Φ*log(mean_Φ/Φ₀) + (1 - mean_Φ)*log((1 - mean_Φ)/(1-Φ₀)) + CHI*mean_Φ*(Φ₀-mean_Φ) + Kₗᵢₙₑ*∇Φ*∇Φ)*4.114/0.639 # APL for POPC from nanodisc paper.
+            @static if HAS_CHOL
+                # TODO: implement CHI 
+                Φing = (mean_Φ*log(mean_Φ/Φ₀)/CHOL_APL + (1 - mean_Φ)*log((1 - mean_Φ)/(1-Φ₀))/LIPID_APL + Kₗᵢₙₑ*∇Φ*∇Φ)*4.114
+            else
+                Φing = (mean_Φ*log(mean_Φ/Φ₀) + (1 - mean_Φ)*log((1 - mean_Φ)/(1-Φ₀)) + CHI*mean_Φ*(Φ₀-mean_Φ) + Kₗᵢₙₑ*∇Φ*∇Φ)*4.114/LIPID_MOL_APL
+            end
             # normalize Φing to element's area deformation
             Φing /= 1.0 + 0.5*((h₀ - l0) / sqrt(l0*h₀) + (h₀ - l1) / sqrt(l1*h₀))
         end
@@ -374,14 +431,27 @@ function calc_dE(coord::Coordinate{VolumePatch,VolumeElement{VolumePatch}}, ; on
         dΦ = 0.0
         dA = 0.0
         for vol_elem in vol_elems
+            curr_v = calc_volume(vol_elem)
             elem_en = calc_energy(vol_elem, only_Φ=only_Φ)
-            dE += separate_Δsing ? elem_en[ENERGY_MAP["total"]] - elem_en[ENERGY_MAP["dsing"]] - vol_elem.energy[ENERGY_MAP["total"]] + vol_elem.energy[ENERGY_MAP["dsing"]] : elem_en[ENERGY_MAP["total"]] - vol_elem.energy[ENERGY_MAP["total"]]
-            dE_Δsing += elem_en[ENERGY_MAP["dsing"]] - vol_elem.energy[ENERGY_MAP["dsing"]]
-            dv += calc_volume(vol_elem) - vol_elem.volume
-            dΦ += elem_en[ENERGY_MAP["mean_Φ"]]*elem_en[ENERGY_MAP["dS"]] - vol_elem.energy[ENERGY_MAP["mean_Φ"]]*vol_elem.energy[ENERGY_MAP["dS"]]
+            if !(HAS_CHOL && vol_patch.chol_patches)
+                dE += separate_Δsing ? elem_en[ENERGY_MAP["total"]] - elem_en[ENERGY_MAP["dsing"]] - vol_elem.energy[ENERGY_MAP["total"]] + vol_elem.energy[ENERGY_MAP["dsing"]] : elem_en[ENERGY_MAP["total"]] - vol_elem.energy[ENERGY_MAP["total"]]
+                dE_Δsing += elem_en[ENERGY_MAP["dsing"]] - vol_elem.energy[ENERGY_MAP["dsing"]]
+            end
+            if !HAS_CHOL
+                dΦ += elem_en[ENERGY_MAP["mean_Φ"]]*elem_en[ENERGY_MAP["dS"]] - vol_elem.energy[ENERGY_MAP["mean_Φ"]]*vol_elem.energy[ENERGY_MAP["dS"]]
+                dv += curr_v - vol_elem.volume
+            else
+                # partial volume of cholesterol (or the main component)
+                if vol_patch.chol_patch
+                    curr_Φ, prev_Φ = elem_en[ENERGY_MAP["mean_Φ"]], vol_elem.energy[ENERGY_MAP["mean_Φ"]]
+                else
+                    curr_Φ, prev_Φ = 1.0 - elem_en[ENERGY_MAP["mean_Φ"]], 1.0 - vol_elem.energy[ENERGY_MAP["mean_Φ"]]
+                end
+                dv += curr_Φ*curr_v - prev_Φ*vol_elem.volume
+            end
             dA += elem_en[ENERGY_MAP["dS"]] - vol_elem.energy[ENERGY_MAP["dS"]]
         end
-        if vol_patch.constrain_Φ
+        if vol_patch.constrain_Φ && !HAS_CHOL
             dΦ_ =  (vol_patch.total_Φ + dΦ)/(vol_patch.total_area + dA) - vol_patch.Φ₀
             λᵩdΦ_ = vol_patch.λᵩ * dΦ_
             if λᵩdΦ_ < 0.0
@@ -397,13 +467,22 @@ function calc_dE(coord::Coordinate{VolumePatch,VolumeElement{VolumePatch}}, ; on
         if only_Φ
             continue
         end
+        # correct the target volume for the cholesterol
+        v₀ = vol_patch.v₀
+        @static if HAS_CHOL
+            if vol_patch.chol_patches
+                v₀ = v₀ * vol_patch.Φ₀
+            else
+                v₀ = v₀ * (1.0 - vol_patch.Φ₀)
+            end
+        end
         if vol_patch.constrain_v
-            dv_ = (vol_patch.total_volume + dv - vol_patch.v₀) / vol_patch.v₀
+            dv_ = (vol_patch.total_volume + dv - v₀) / v₀
             λᵥdv_ = vol_patch.λᵥ * dv_
             if λᵥdv_ < 0.0
                 λᵥdv_ *= exp(-50.0*abs(dv_))
             end
-            dv_old = (vol_patch.total_volume - vol_patch.v₀) / vol_patch.v₀
+            dv_old = (vol_patch.total_volume - v₀) / v₀
             λᵥdv_old = vol_patch.λᵥ * dv_old
             if λᵥdv_old < 0.0
                 λᵥdv_old *= exp(-50.0*abs(dv_old))

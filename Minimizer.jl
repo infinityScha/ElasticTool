@@ -241,11 +241,11 @@ function _update_constraints(constrain_v_vol_patches::Vector{Vector{VolumePatch}
                 end
                 vol_patch.λᵥ += vol_patch.μᵥ * c
                 if verbose
-                    println("μᵥ=", μᵥ, " c=", c, " λᵥ=", vol_patch.λᵥ)
+                    println("i=", vol_patch.idx, " μᵥ=", μᵥ, " c=", c, " λᵥ=", vol_patch.λᵥ, " v₀=", vol_patch.v₀, " total_volume=", vol_patch.total_volume)
                 end
             else
                 if verbose
-                    println("μᵥ=", μᵥ, " c=", c)
+                    println("i=", vol_patch.idx, " μᵥ=", μᵥ, " c=", c)
                 end
             end
             vol_patch.μᵥ = μᵥ
@@ -268,11 +268,11 @@ function _update_constraints(constrain_v_vol_patches::Vector{Vector{VolumePatch}
                 end
                 vol_patch.λᵩ += vol_patch.μᵩ * c
                 if verbose
-                    println("μᵩ=", μᵩ, " c=", c, " λᵩ=", vol_patch.λᵩ)
+                    println("i=", vol_patch.idx, " μᵩ=", μᵩ, " c=", c, " λᵩ=", vol_patch.λᵩ)
                 end
             else
                 if verbose
-                    println("μᵩ=", μᵩ, " c=", c)
+                    println("i=", vol_patch.idx, " μᵩ=", μᵩ, " c=", c)
                 end
             end
             vol_patch.μᵩ = μᵩ
@@ -300,11 +300,11 @@ function _multiplie_constraints(constrain_v_vol_patches::Vector{Vector{VolumePat
                 end
                 vol_patch.λᵥ += vol_patch.μᵥ * c
                 if verbose
-                    println("μᵥ=", vol_patch.μᵥ, " c=", c, " λᵥ=", vol_patch.λᵥ)
+                    println("i=", vol_patch.idx, " μᵥ=", vol_patch.μᵥ, " c=", c, " λᵥ=", vol_patch.λᵥ, " v₀=", vol_patch.v₀, " total_volume=", vol_patch.total_volume)
                 end
             else
                 if verbose
-                    println("μᵥ=", vol_patch.μᵥ, " c=", c)
+                    println("i=", vol_patch.idx, " μᵥ=", vol_patch.μᵥ, " c=", c)
                 end
             end
             vol_patch.μᵥ = max(min(vol_patch.μᵥ*factor, max_value), min_value)
@@ -324,11 +324,11 @@ function _multiplie_constraints(constrain_v_vol_patches::Vector{Vector{VolumePat
                 end
                 vol_patch.λᵩ += vol_patch.μᵩ * c
                 if verbose
-                    println("μᵩ=", vol_patch.μᵩ, " c=", c, " λᵩ=", vol_patch.λᵩ)
+                    println("i=", vol_patch.idx, " μᵩ=", vol_patch.μᵩ, " c=", c, " λᵩ=", vol_patch.λᵩ)
                 end
             else
                 if verbose
-                    println("μᵩ=", vol_patch.μᵩ, " c=", c)
+                    println("i=", vol_patch.idx, " μᵩ=", vol_patch.μᵩ, " c=", c)
                 end
             end
             vol_patch.μᵩ = max(min(vol_patch.μᵩ*factor, max_value), min_value)
@@ -349,7 +349,7 @@ end
 
 _print_info(counter__::Int64, counter___::Int64, μᵥ::Float64, μᵩ::Float64, ΔE::Float64, E1::Float64, vol_patches::Vector{VolumePatch}) = _print_info(counter__, counter___, μᵥ, μᵩ, ΔE, E1, [vol_patches])
 
-function minimize(coords::Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}}, indep_coords::Vector{Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}}}, vol_patches::Vector{VolumePatch}, rem_patches::Vector{RemeshingPatch}, which_to_adjust::Vector{Int64}=Int64[], when_to_adjust::Vector{Int64}=Int64[], adjust_resolution_to::Vector{Float64}=Float64[], ; μᵥ::Float64=floatmax(), μᵩ::Float64=floatmax(), initial_ΔEₘₐₓ::Float64=1.0, final_ΔEₘₐₓ::Float64=1.0e-4, remesh_spacing::Int64=1, mult_val::Float64=1.0, max_steps::Int64=-1)
+function minimize(coords::Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}}, indep_coords::Vector{Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}}}, vol_patches::Vector{VolumePatch}, rem_patches::Vector{RemeshingPatch}, which_to_adjust::Vector{Int64}=Int64[], when_to_adjust::Vector{Int64}=Int64[], adjust_resolution_to::Vector{Float64}=Float64[], ; μᵥ::Float64=floatmax(), μᵩ::Float64=floatmax(), initial_ΔEₘₐₓ::Float64=1.0, final_ΔEₘₐₓ::Float64=1.0e-4, remesh_spacing::Int64=1, mult_val::Float64=1.0, max_steps::Int64=-1, first_step_idx::Int64=0)
     
     constrain_v_vol_patches, constrain_Φ_vol_patches = _get_constrained_patches(vol_patches)
 
@@ -401,17 +401,18 @@ function minimize(coords::Vector{Coordinate{VolumePatch,VolumeElement{VolumePatc
     F = 1.0
     v0, dtcurr, Np, αcurr = nothing, nothing, nothing, nothing
     curr_ΔEₘₐₓ = initial_ΔEₘₐₓ
-    counter___ = 0
+    counter___ = first_step_idx
     counter__ = 0
     while true
-        c_tot = _multiplie_constraints(constrain_v_vol_patches, constrain_Φ_vol_patches, mult_val, update_λs=true, min_value = 1.0e4)
+        c_tot = _multiplie_constraints(constrain_v_vol_patches, constrain_Φ_vol_patches, mult_val, update_λs=true, min_value = 1.0e5)
         flush(stdout)
         if counter__ % 1000 == 0
             save_energy(counter___, curr_energy)
             plot_coords(vol_patches)
+            #plot_energy(vol_patches, "dsing")
             #plot_thickness(vol_patches)
             #plot_energy_density(vol_patches, "stretching")
-            #save_state(coords, vol_patches, rem_patches, STATES_DIR*string(counter___)*".coords", STATES_DIR*string(counter___)*".vol_patches", STATES_DIR*string(counter___)*".rem_patches")
+            save_state(coords, vol_patches, rem_patches, STATES_DIR*string(counter___)*".coords", STATES_DIR*string(counter___)*".vol_patches", STATES_DIR*string(counter___)*".rem_patches")
         end
 
         REMESHED = false
@@ -430,7 +431,7 @@ function minimize(coords::Vector{Coordinate{VolumePatch,VolumeElement{VolumePatc
                     push!(new_rem_patches, change_rem_patch_resolution(rem_patch, resolution_arr[j]))
                 end
             end
-            coords, indep_coords, vol_patches, rem_patches = remesh(new_rem_patches)
+            coords, indep_coords, vol_patches, rem_patches = remesh(new_rem_patches, high_res_hemifusion_junction=counter___ > 100)
             if use_Φ
                 println("Remeshed... Minimizing Φs")
                 _, _, _, _, _, _ = fire2(force_Φ, set, pos(coords), max_steps=100, v0=nothing, dtcurr = nothing, Np = nothing, αcurr = nothing)
@@ -447,7 +448,7 @@ function minimize(coords::Vector{Coordinate{VolumePatch,VolumeElement{VolumePatc
 
         # remeshing if previous step was threw a NaN or by the schedule
         if (!avoid_remesh) && ((((counter__ == 0) || (counter__ > 9)) && (counter__ % (remesh_spacing*(10^minimum([3,floor(log10(counter__ + 1))]))) == 0)) || isnan(F))
-            coords, indep_coords, vol_patches, rem_patches = remesh(rem_patches)
+            coords, indep_coords, vol_patches, rem_patches = remesh(rem_patches, high_res_hemifusion_junction=counter___ > 100)
             if use_Φ
                 println("Remeshed... Minimizing Φs")
                 _, _, _, _, _, _ = fire2(force_Φ, set, pos(coords), max_steps=100, v0=nothing, dtcurr = nothing, Np = nothing, αcurr = nothing)
@@ -613,10 +614,10 @@ function interpolate(rem_patches_A::Vector{RemeshingPatch}, rem_patches_B::Vecto
             for k in 1:20
                 x, _, _, _, _, _ = fire2(force, set, pos(coords), max_steps=50, tmin = 1.0e-4, tmax = 1.0e-2)
                 _update_constraints(constrain_v_vol_patches, constrain_Φ_vol_patches, μᵥ, μᵩ, update_λs=true, verbose=false)
-                if μᵥ > 1.0e4
+                if μᵥ > 1.0e5#1.0e4
                     μᵥ *= 0.99
                 end
-                if μᵩ > 1.0e4
+                if μᵩ > 1.0e5#1.0e4
                     μᵩ *= 0.99
                 end
             end
@@ -667,7 +668,11 @@ function relaxation(rem_patches::Vector{RemeshingPatch}, ; remesh_steps::Int64 =
 
     μᵥs, μᵩs = LinRange(0.0, μᵥ, remesh_steps), LinRange(0.0, μᵩ, remesh_steps)
 
+    println("Initial energy: ", energy(vol_patches))
     for i in 1:remesh_steps
+        if i % 100 == 0
+            plot_coords(vol_patches)
+        end
         println("relaxation step $i of $remesh_steps")
         x, _, _, _, _, _ = fire2(force, set, pos(coords), max_steps=steps_per_remesh)
         println("Energy of current: ", energy(vol_patches))

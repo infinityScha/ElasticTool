@@ -145,6 +145,9 @@ end
 function gradient_neb_parallel(indep_coords::Vector{Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}}})::Tuple{Vector{Float64}, Vector{Float64}}
     grad_ = Vector{Float64}[]
     grad_Δsing = Vector{Float64}[]
+
+    GC.enable(false)
+
     for coords in indep_coords
         temp = Vector{Tuple{Vector{Float64}, Vector{Float64}}}(undef, length(coords))
         @threads for i in 1:length(coords)
@@ -153,5 +156,8 @@ function gradient_neb_parallel(indep_coords::Vector{Vector{Coordinate{VolumePatc
         push!(grad_, vcat([t[1] for t in temp]...))
         push!(grad_Δsing, vcat([t[2] for t in temp]...))
     end
+
+    GC.enable(true)
+
     return (vcat(grad_...) / Δx * 0.5, vcat(grad_Δsing...) / Δx * 0.5)
 end

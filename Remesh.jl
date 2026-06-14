@@ -6,12 +6,17 @@ using Dierckx
                    lower_coords::Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}},
                    resolution::Float64, upper_vol_patch::VolumePatch, lower_vol_patch::VolumePatch, 
                    upper_water_patch::VolumePatch=Nothing, lower_water_patch::VolumePatch=Nothing,
-                   fixed_midplane_r::Bool=false, fixed_midplane_z::Bool=false, midplane_area_patch::Union{VolumePatch,Nothing}=Nothing)
+                   fixed_midplane_r::Bool=false, fixed_midplane_z::Bool=false, upper_area_patch::Union{VolumePatch,Nothing}=Nothing,
+                   upper_coord_Φ_order::Int64=0, lower_coord_Φ_order::Int64=0,
+                   chol_patch::Union{VolumePatch,Nothing}=Nothing)
 
 Remeshing patch defines the set of coordinates designated for remeshing in between. It also creates the volume elements and everything so it makes life way easier when given to the 'remesh' fuction
 
+Remark about the positive orientation: the coordinates should be added in a way that the resulting volume elements have a positive orientation and nearby patches should have the same "flow" of orientations.
+
+
 # Arguments
-- `upper_coords::Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}}`: An optional vector of `Coordinate` objects representing the upper coordinates of the patch (must be provided if the lower coordinates are not provided). These coordinates should be ordered such that the volume elements created in their direction have a positive orientation.
+- `upper_coords::Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}}`: An optional vector of `Coordinate` objects representing the upper coordinates of the patch (must be provided if the lower coordinates are not provided).
 - `mid_coords::Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}}`: A vector of `Coordinate` objects representing the mid coordinates of the patch. These coordinates should be in the same direction as the upper coordinates.
 - `lower_coords::Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}}`: An optional vector of `Coordinate` objects representing the lower coordinates of the patch (must be provided if the upper coordinates are not provided). These coordinates should be in the same direction as the upper coordinates.
 - `resolution::Float64`: A floating-point number specifying the desired resolution of the midplane segments.
@@ -21,9 +26,10 @@ Remeshing patch defines the set of coordinates designated for remeshing in betwe
 - `lower_water_patch::VolumePatch=Nothing`: An optional `VolumePatch` object representing the water volume patch below the lower coordinates.
 - `fixed_midplane_r::Bool`: A boolean specifying if the midplane r-coordinates are fixed.
 - `fixed_midplane_z::Bool`: A boolean specifying if the midplane z-coordinates are fixed.
-- `midplane_area_patch::Union{VolumePatch,Nothing}` : An optional `VolumePatch` object representing the midplane area patch such that the midplane area could be controlled.
+- `upper_area_patch::Union{VolumePatch,Nothing}` : An optional `VolumePatch` object representing the upper area patch such that the upper area could be controlled.
 - `upper_coord_Φ_order::Int64=0`: An integer specifying the order of the interpolation of the upper coordinates in Φ. Default value is 0.
 - `lower_coord_Φ_order::Int64=0`: An integer specifying the order of the interpolation of the lower coordinates in Φ. Default value is 0.
+- `chol_patch::Union{VolumePatch,Nothing}=Nothing`: An optional `VolumePatch` object representing the cholesteric volume patch that shares between the leaflets.
 """
 struct RemeshingPatch
     upper_coords::Union{Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}},Nothing}
@@ -36,9 +42,10 @@ struct RemeshingPatch
     lower_water_patch::Union{VolumePatch,Nothing}
     fixed_midplane_r::Bool
     fixed_midplane_z::Bool
-    midplane_area_patch::Union{VolumePatch,Nothing}
+    upper_area_patch::Union{VolumePatch,Nothing}
     upper_coord_Φ_order::Int64
     lower_coord_Φ_order::Int64
+    chol_patch::Union{VolumePatch,Nothing}
     function RemeshingPatch(upper_coords::Union{Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}},Nothing}=nothing,
         mid_coords::Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}}=Coordinate{VolumePatch,VolumeElement}[],
         lower_coords::Union{Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}},Nothing}=nothing,
@@ -49,16 +56,17 @@ struct RemeshingPatch
         lower_water_patch::Union{VolumePatch,Nothing}=nothing,
         ; fixed_midplane_r::Bool=false,
         fixed_midplane_z::Bool=false,
-        midplane_area_patch::Union{VolumePatch,Nothing}=nothing,
+        upper_area_patch::Union{VolumePatch,Nothing}=nothing,
         upper_coord_Φ_order::Int64=0,
-        lower_coord_Φ_order::Int64=0)
+        lower_coord_Φ_order::Int64=0,
+        chol_patch::Union{VolumePatch,Nothing}=nothing)
 
-        new(upper_coords, mid_coords, lower_coords, resolution, upper_vol_patch, lower_vol_patch, upper_water_patch, lower_water_patch, fixed_midplane_r, fixed_midplane_z, midplane_area_patch, upper_coord_Φ_order, lower_coord_Φ_order)
+        new(upper_coords, mid_coords, lower_coords, resolution, upper_vol_patch, lower_vol_patch, upper_water_patch, lower_water_patch, fixed_midplane_r, fixed_midplane_z, upper_area_patch, upper_coord_Φ_order, lower_coord_Φ_order, chol_patch)
     end
 end
 
 function change_rem_patch_resolution(rem_patch::RemeshingPatch, resolution::Float64)
-    return RemeshingPatch(rem_patch.upper_coords, rem_patch.mid_coords, rem_patch.lower_coords, resolution, rem_patch.upper_vol_patch, rem_patch.lower_vol_patch, rem_patch.upper_water_patch, rem_patch.lower_water_patch, fixed_midplane_r = rem_patch.fixed_midplane_r, fixed_midplane_z = rem_patch.fixed_midplane_z, midplane_area_patch = rem_patch.midplane_area_patch, upper_coord_Φ_order = rem_patch.upper_coord_Φ_order, lower_coord_Φ_order = rem_patch.lower_coord_Φ_order)
+    return RemeshingPatch(rem_patch.upper_coords, rem_patch.mid_coords, rem_patch.lower_coords, resolution, rem_patch.upper_vol_patch, rem_patch.lower_vol_patch, rem_patch.upper_water_patch, rem_patch.lower_water_patch, fixed_midplane_r = rem_patch.fixed_midplane_r, fixed_midplane_z = rem_patch.fixed_midplane_z, upper_area_patch = rem_patch.upper_area_patch, upper_coord_Φ_order = rem_patch.upper_coord_Φ_order, lower_coord_Φ_order = rem_patch.lower_coord_Φ_order, chol_patch = rem_patch.chol_patch)
 end
 
 function _fix_Φ(Φ::Float64)
@@ -95,7 +103,7 @@ Remeshes a set of RemeshingPatches using a specified smoothing parameter.
 - A vector of `VolumePatch` objects representing the remeshed volume patches.
 - A vector of `RemeshingPatch` objects representing the remeshed patches.
 """
-function remesh(rem_patches::Vector{RemeshingPatch}, s::Float64=0.0, ; N::Vector{Int64}=Int64[])
+function remesh(rem_patches::Vector{RemeshingPatch}, s::Float64=0.0, ; N::Vector{Int64}=Int64[], high_res_hemifusion_junction::Bool=false)
     global counter_coordinate, counter_volume_element, counter_volume_patch
 
     counter_coordinate = 1
@@ -144,26 +152,61 @@ function remesh(rem_patches::Vector{RemeshingPatch}, s::Float64=0.0, ; N::Vector
     omit_duplicates!(water_patches)
     new_water_patches = Dict(water_patch.idx => VolumePatchLike(water_patch) for water_patch in water_patches)
 
-    # create the midplane area patches
-    midplane_area_patches = VolumePatch[]
+    # create the upper area patches
+    upper_area_patches = VolumePatch[]
     for rem_patch in rem_patches
-        if rem_patch.midplane_area_patch ≠ nothing
-            push!(midplane_area_patches, rem_patch.midplane_area_patch)
+        if rem_patch.upper_area_patch ≠ nothing
+            push!(upper_area_patches, rem_patch.upper_area_patch)
         end
     end
-    omit_duplicates!(midplane_area_patches)
-    new_midplane_area_patches = Dict(midplane_area_patch.idx => VolumePatchLike(midplane_area_patch) for midplane_area_patch in midplane_area_patches)
+    omit_duplicates!(upper_area_patches)
+    new_upper_area_patches = Dict(upper_area_patch.idx => VolumePatchLike(upper_area_patch) for upper_area_patch in upper_area_patches)
+
+    # create the cholesterol and non-cholesterol patches
+    chol_patches = VolumePatch[]
+    for rem_patch in rem_patches
+        if rem_patch.chol_patch ≠ nothing
+            push!(chol_patches, rem_patch.chol_patch)
+        end
+    end
+    omit_duplicates!(chol_patches)
+    new_chol_patches = Dict(chol_patch.idx => VolumePatchLike(chol_patch) for chol_patch in chol_patches)
+
+    # TODO: continue adding the new patches where needed
 
     indep_sur_coords_arr = [Coordinate{VolumePatch,VolumeElement{VolumePatch}}[], Coordinate{VolumePatch,VolumeElement{VolumePatch}}[]]
     indep_mid_coords_arr = [Coordinate{VolumePatch,VolumeElement{VolumePatch}}[], Coordinate{VolumePatch,VolumeElement{VolumePatch}}[]]
     indep_upper_Φ_coords_arr = [Coordinate{VolumePatch,VolumeElement{VolumePatch}}[] for _ in 1:maximum([rem_patch.upper_coord_Φ_order for rem_patch in rem_patches])]
     indep_lower_Φ_coords_arr = [Coordinate{VolumePatch,VolumeElement{VolumePatch}}[] for _ in 1:maximum([rem_patch.lower_coord_Φ_order for rem_patch in rem_patches])]
 
-     use_N  = length(N) > 0
+    use_N  = length(N) > 0
 
     # remesh each patch
     new_rem_patches = RemeshingPatch[]
     for (j, rem_patch) in enumerate(rem_patches)
+        # save a boolean indicating if the end mid-coord of this rem_patch is shared by 3 patches
+        start_shared_counter = 0
+        # check if the start mid coord is shared by 3 patches
+        for (k, other_rem_patch) in enumerate(rem_patches)
+            if j == k
+                continue
+            end
+            if rem_patch.mid_coords[1].idx == other_rem_patch.mid_coords[1].idx || rem_patch.mid_coords[1].idx == other_rem_patch.mid_coords[end].idx
+                start_shared_counter += 1
+            end
+        end
+        is_hemifused_start = high_res_hemifusion_junction && start_shared_counter >= 2
+        # if not start, check the end mid coord of this rem_patch
+        end_shared_counter = 0
+        for (k, other_rem_patch) in enumerate(rem_patches)
+            if j == k
+                continue
+            end
+            if rem_patch.mid_coords[end].idx == other_rem_patch.mid_coords[1].idx || rem_patch.mid_coords[end].idx == other_rem_patch.mid_coords[end].idx
+                end_shared_counter += 1
+            end
+        end
+        is_hemifused_end = high_res_hemifusion_junction && end_shared_counter >= 2
         # extract the original 
         ds = [sqrt((coord0.r - coord1.r) * (coord0.r - coord1.r) + (coord0.z - coord1.z) * (coord0.z - coord1.z)) for (coord0, coord1) in zip(rem_patch.mid_coords[1:end-1], rem_patch.mid_coords[2:end])]
         pushfirst!(ds, 0.0)
@@ -174,10 +217,31 @@ function remesh(rem_patches::Vector{RemeshingPatch}, s::Float64=0.0, ; N::Vector
         spl_mid_rs = Spline1D(ds, mid_rs, s=s)
         spl_mid_zs = Spline1D(ds, mid_zs, s=s)
         # choose the number of coordinates to be odd, this is needed for the parallelization
-        N_ = (use_N && N[j] ≠ -1) ? N[j] : round(Int, ds[end] / rem_patch.resolution)
+        total_length_next_to_hemifused = 2.75 + 2.5*rem_patch.resolution
+        standard_length = ds[end]
+        standard_length = is_hemifused_start ? standard_length - total_length_next_to_hemifused : standard_length
+        standard_length = is_hemifused_end ? standard_length - total_length_next_to_hemifused : standard_length
+        println("Remeshing patch $j with standard length $standard_length nm")
+        N_ = (use_N && N[j] ≠ -1) ? N[j] : round(Int, standard_length / rem_patch.resolution)
         N_ = iseven(N_) ? N_+1 : N_
         # create the coords
-        new_ds = LinRange(0.0, ds[end], N_)[2:end-1]
+        start_ = is_hemifused_start ? total_length_next_to_hemifused : 0.0
+        end_ = is_hemifused_end ? ds[end] - total_length_next_to_hemifused : ds[end]
+        new_ds = LinRange(start_, end_, N_)[2:end-1]
+        x = rem_patch.resolution
+        # add to the LinRange the 3 0.5nm resolution points if hemifused at the start or end
+        if is_hemifused_start
+            # Step d = (x-0.5)/6 ensures 5 intermediate sticks. The 6th is standard length x.
+            grad_points = [1.5 + i*0.5 + (i*(i+1)/2)*((x-0.5)/6) for i in 1:5]
+            new_ds = vcat([0.5, 1.0, 1.5], grad_points, new_ds)
+        end
+        
+        if is_hemifused_end
+            L_total = ds[end]
+            # Iterating from 5 down to 1 reverses the gradient and maintains ascending coordinates.
+            grad_points_end = [L_total - (1.5 + i*0.5 + (i*(i+1)/2)*((x-0.5)/6)) for i in 5:-1:1]
+            new_ds = vcat(new_ds, grad_points_end, [L_total - 1.5, L_total - 1.0, L_total - 0.5])
+        end
         new_mid_coords = [MidplaneCoordinate(spl_mid_rs(ds_), spl_mid_zs(ds_), fixed_r=rem_patch.fixed_midplane_r, fixed_z=rem_patch.fixed_midplane_z) for ds_ in new_ds]
         new_coords_arr = vcat(new_coords_arr, new_mid_coords)
         pushfirst!(new_mid_coords, new_edge_coords[rem_patch.mid_coords[1].idx])
@@ -207,6 +271,10 @@ function remesh(rem_patches::Vector{RemeshingPatch}, s::Float64=0.0, ; N::Vector
 
             # create the volume patch
             new_upper_vol_patch = new_vol_patches[rem_patch.upper_vol_patch.idx]
+            # and the chol and non-chol patches if needed
+            if rem_patch.chol_patch ≠ nothing
+                new_chol_patch = new_chol_patches[rem_patch.chol_patch.idx]
+            end
 
             if rem_patch.upper_coord_Φ_order > 0
                 new_upper_coords_Φ = Vector{Coordinate{VolumePatch,VolumeElement{VolumePatch}}}[]
@@ -222,10 +290,16 @@ function remesh(rem_patches::Vector{RemeshingPatch}, s::Float64=0.0, ; N::Vector
                     push!(new_upper_coords_Φ, new_upper_coords_Φ_)
                 end
                 [VolumeElement(vcat([c0, c1, c2, c3], c4_arr), new_upper_vol_patch) for (c0, c1, c2, c3, c4_arr) in zip(new_upper_coords[1:end-1], new_upper_coords[2:end], new_mid_coords[2:end], new_mid_coords[1:end-1], new_upper_coords_Φ)]
+                if rem_patch.chol_patch ≠ nothing
+                    [VolumeElement(vcat([c0, c1, c2, c3], c4_arr), new_chol_patch) for (c0, c1, c2, c3, c4_arr) in zip(new_upper_coords[1:end-1], new_upper_coords[2:end], new_mid_coords[2:end], new_mid_coords[1:end-1], new_upper_coords_Φ)]
+                end
             else
                 # create the volume elements and patch them together
                 # note that the orientation is positive!
                  [VolumeElement([c0, c1, c2, c3], new_upper_vol_patch) for (c0, c1, c2, c3) in zip(new_upper_coords[1:end-1], new_upper_coords[2:end], new_mid_coords[2:end], new_mid_coords[1:end-1])]
+                if rem_patch.chol_patch ≠ nothing
+                    [VolumeElement([c0, c1, c2, c3], new_chol_patch) for (c0, c1, c2, c3) in zip(new_upper_coords[1:end-1], new_upper_coords[2:end], new_mid_coords[2:end], new_mid_coords[1:end-1])]
+                end
             end
         end
 
@@ -264,10 +338,16 @@ function remesh(rem_patches::Vector{RemeshingPatch}, s::Float64=0.0, ; N::Vector
                 end
                 # print the type of new_lower_coords_Φ
                 [VolumeElement(vcat([c0, c1, c2, c3], c4_arr), new_lower_vol_patch) for (c0, c1, c2, c3, c4_arr) in zip(new_lower_coords[2:end], new_lower_coords[1:end-1], new_mid_coords[1:end-1], new_mid_coords[2:end], new_lower_coords_Φ)]
+                if rem_patch.chol_patch ≠ nothing
+                    [VolumeElement(vcat([c0, c1, c2, c3], c4_arr), new_chol_patch) for (c0, c1, c2, c3, c4_arr) in zip(new_lower_coords[2:end], new_lower_coords[1:end-1], new_mid_coords[1:end-1], new_mid_coords[2:end], new_lower_coords_Φ)]
+                end
             else
                 # create the volume elements and patch them together
                 # note that the orientation is positive!
                 [VolumeElement([c0, c1, c2, c3], new_lower_vol_patch) for (c0, c1, c2, c3) in zip(new_lower_coords[2:end], new_lower_coords[1:end-1], new_mid_coords[1:end-1], new_mid_coords[2:end])]
+                if rem_patch.chol_patch ≠ nothing
+                    [VolumeElement([c0, c1, c2, c3], new_chol_patch) for (c0, c1, c2, c3) in zip(new_lower_coords[2:end], new_lower_coords[1:end-1], new_mid_coords[1:end-1], new_mid_coords[2:end])]
+                end
             end
         end
         
@@ -281,23 +361,30 @@ function remesh(rem_patches::Vector{RemeshingPatch}, s::Float64=0.0, ; N::Vector
         new_upper_water_patch::Union{VolumePatch,Nothing} = nothing
         if rem_patch.upper_water_patch ≠ nothing
             new_upper_water_patch = new_water_patches[rem_patch.upper_water_patch.idx]
-            [VolumeElement([c0, c1], new_upper_water_patch) for (c0, c1) in zip(new_upper_coords[2:end], new_upper_coords[1:end-1])]
+            if new_upper_coords === nothing
+                [VolumeElement([c0, c1], new_upper_water_patch) for (c0, c1) in zip(new_mid_coords[2:end], new_mid_coords[1:end-1])]
+            else
+                [VolumeElement([c0, c1], new_upper_water_patch) for (c0, c1) in zip(new_upper_coords[2:end], new_upper_coords[1:end-1])]
+            end
         end
         new_lower_water_patch::Union{VolumePatch,Nothing} = nothing
         if rem_patch.lower_water_patch ≠ nothing
             new_lower_water_patch = new_water_patches[rem_patch.lower_water_patch.idx]
-            [VolumeElement([c0, c1], new_lower_water_patch) for (c0, c1) in zip(new_lower_coords[1:end-1], new_lower_coords[2:end])]
+            if new_lower_coords === nothing
+                [VolumeElement([c0, c1], new_lower_water_patch) for (c0, c1) in zip(new_mid_coords[1:end-1], new_mid_coords[2:end])]
+            else
+                [VolumeElement([c0, c1], new_lower_water_patch) for (c0, c1) in zip(new_lower_coords[1:end-1], new_lower_coords[2:end])]
+            end
         end
-
-        # add 2-element volume elements for water patches if needed for midplane if needed
-        new_midplane_area_patch::Union{VolumePatch,Nothing} = nothing
-        if rem_patch.midplane_area_patch ≠ nothing
-            new_midplane_area_patch = new_midplane_area_patches[rem_patch.midplane_area_patch.idx]
-            [VolumeElement([c0, c1], new_midplane_area_patch) for (c0, c1) in zip(new_mid_coords[1:end-1], new_mid_coords[2:end])]
+        # add 2-element volume elements for water patches if needed for midplane
+        new_upper_area_patch::Union{VolumePatch,Nothing} = nothing
+        if rem_patch.upper_area_patch ≠ nothing
+            new_upper_area_patch = new_upper_area_patches[rem_patch.upper_area_patch.idx]
+            [VolumeElement([c0, c1], new_upper_area_patch) for (c0, c1) in zip(new_upper_coords[1:end-1], new_upper_coords[2:end])]
         end
 
         # finally, create the new remeshing patch and add it to the remeshing patches
-        push!(new_rem_patches, RemeshingPatch(new_upper_coords, new_mid_coords, new_lower_coords, rem_patch.resolution, new_upper_vol_patch, new_lower_vol_patch, new_upper_water_patch, new_lower_water_patch, fixed_midplane_r = rem_patch.fixed_midplane_r, fixed_midplane_z = rem_patch.fixed_midplane_z, midplane_area_patch = new_midplane_area_patch, upper_coord_Φ_order = rem_patch.upper_coord_Φ_order, lower_coord_Φ_order = rem_patch.lower_coord_Φ_order))
+        push!(new_rem_patches, RemeshingPatch(new_upper_coords, new_mid_coords, new_lower_coords, rem_patch.resolution, new_upper_vol_patch, new_lower_vol_patch, new_upper_water_patch, new_lower_water_patch, fixed_midplane_r = rem_patch.fixed_midplane_r, fixed_midplane_z = rem_patch.fixed_midplane_z, upper_area_patch = new_upper_area_patch, upper_coord_Φ_order = rem_patch.upper_coord_Φ_order, lower_coord_Φ_order = rem_patch.lower_coord_Φ_order, chol_patch = rem_patch.chol_patch))
     end
 
     # add all independent subsets of coords to an array
@@ -306,7 +393,7 @@ function remesh(rem_patches::Vector{RemeshingPatch}, s::Float64=0.0, ; N::Vector
     new_coords_arr = vcat(indep_coords_arr...)
 
     # update the volume patches now that they are ready!
-    new_vol_patches = vcat(collect(values(new_vol_patches)), collect(values(new_water_patches)), collect(values(new_midplane_area_patches)))
+    new_vol_patches = vcat(collect(values(new_vol_patches)), collect(values(new_water_patches)), collect(values(new_upper_area_patches)), collect(values(new_chol_patches)))
     for vol_patch in new_vol_patches
         update!(vol_patch)
     end
@@ -329,8 +416,8 @@ function split_rem_patch(rem_patches::Vector{RemeshingPatch}, which::Int64, at::
         lower_A, lower_B = rem_patch.lower_coords[1:at], rem_patch.lower_coords[at:end]
     end
     mid_A, mid_B = rem_patch.mid_coords[1:at], rem_patch.mid_coords[at:end]
-    rem_patch_A = RemeshingPatch(upper_A, mid_A, lower_A, rem_patch.resolution, rem_patch.upper_vol_patch, rem_patch.lower_vol_patch, rem_patch.upper_water_patch, rem_patch.lower_water_patch, fixed_midplane_r = rem_patch.fixed_midplane_r, fixed_midplane_z = rem_patch.fixed_midplane_z, midplane_area_patch = rem_patch.midplane_area_patch, upper_coord_Φ_order = rem_patch.upper_coord_Φ_order, lower_coord_Φ_order = rem_patch.lower_coord_Φ_order)
-    rem_patch_B = RemeshingPatch(upper_B, mid_B, lower_B, rem_patch.resolution, rem_patch.upper_vol_patch, rem_patch.lower_vol_patch, rem_patch.upper_water_patch, rem_patch.lower_water_patch, fixed_midplane_r = rem_patch.fixed_midplane_r, fixed_midplane_z = rem_patch.fixed_midplane_z, midplane_area_patch = rem_patch.midplane_area_patch, upper_coord_Φ_order = rem_patch.upper_coord_Φ_order, lower_coord_Φ_order = rem_patch.lower_coord_Φ_order)
+    rem_patch_A = RemeshingPatch(upper_A, mid_A, lower_A, rem_patch.resolution, rem_patch.upper_vol_patch, rem_patch.lower_vol_patch, rem_patch.upper_water_patch, rem_patch.lower_water_patch, fixed_midplane_r = rem_patch.fixed_midplane_r, fixed_midplane_z = rem_patch.fixed_midplane_z, upper_area_patch = rem_patch.upper_area_patch, upper_coord_Φ_order = rem_patch.upper_coord_Φ_order, lower_coord_Φ_order = rem_patch.lower_coord_Φ_order, chol_patch = rem_patch.chol_patch)
+    rem_patch_B = RemeshingPatch(upper_B, mid_B, lower_B, rem_patch.resolution, rem_patch.upper_vol_patch, rem_patch.lower_vol_patch, rem_patch.upper_water_patch, rem_patch.lower_water_patch, fixed_midplane_r = rem_patch.fixed_midplane_r, fixed_midplane_z = rem_patch.fixed_midplane_z, upper_area_patch = rem_patch.upper_area_patch, upper_coord_Φ_order = rem_patch.upper_coord_Φ_order, lower_coord_Φ_order = rem_patch.lower_coord_Φ_order, chol_patch = rem_patch.chol_patch)
     new_rem_patches = RemeshingPatch[]
     for (i, rem_patch) in enumerate(rem_patches)
         if i ≠ which
@@ -343,6 +430,6 @@ function split_rem_patch(rem_patches::Vector{RemeshingPatch}, which::Int64, at::
     return new_rem_patches
 end
 
-function change_rem_patch_area_patch(rem_patch::RemeshingPatch, midplane_area_patch::Union{VolumePatch, Nothing})
-    return RemeshingPatch(rem_patch.upper_coords, rem_patch.mid_coords, rem_patch.lower_coords, rem_patch.resolution, rem_patch.upper_vol_patch, rem_patch.lower_vol_patch, rem_patch.upper_water_patch, rem_patch.lower_water_patch, fixed_midplane_r = rem_patch.fixed_midplane_r, fixed_midplane_z = rem_patch.fixed_midplane_z, midplane_area_patch = midplane_area_patch === nothing ? nothing : VolumePatchLike(midplane_area_patch), upper_coord_Φ_order = rem_patch.upper_coord_Φ_order, lower_coord_Φ_order = rem_patch.lower_coord_Φ_order)
+function change_rem_patch_area_patch(rem_patch::RemeshingPatch, upper_area_patch::Union{VolumePatch, Nothing})
+    return RemeshingPatch(rem_patch.upper_coords, rem_patch.mid_coords, rem_patch.lower_coords, rem_patch.resolution, rem_patch.upper_vol_patch, rem_patch.lower_vol_patch, rem_patch.upper_water_patch, rem_patch.lower_water_patch, fixed_midplane_r = rem_patch.fixed_midplane_r, fixed_midplane_z = rem_patch.fixed_midplane_z, upper_area_patch = upper_area_patch === nothing ? nothing : VolumePatchLike(upper_area_patch), upper_coord_Φ_order = rem_patch.upper_coord_Φ_order, lower_coord_Φ_order = rem_patch.lower_coord_Φ_order, chol_patch = rem_patch.chol_patch)
 end

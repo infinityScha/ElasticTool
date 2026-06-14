@@ -1,4 +1,4 @@
-const K = 5.0e2
+const K = 2.5e3
 
 struct NEBCoordinatePlace
     rem_patch_idx::Int64
@@ -8,7 +8,7 @@ end
 function _ds_over_coords(rem_patches)
     ds_arr = Float64[]
     for rem_patch in rem_patches
-        ds = [sqrt((coord0.r - coord1.r) * (coord0.r - coord1.r) + (coord0.z - coord1.z) * (coord0.z - coord1.z)) for (coord0, coord1) in zip(rem_patch.mid_coords[1:end-1], rem_patch.mid_coords[2:end])]
+        ds = [sqrt((coord0.r - coord1.r) * (coord0.r - coord1.r) + (coord0.z - coord1.z) * (coord0.z - coord1.z)) for (coord0, coord1) in zip(rem_patch.upper_coords[1:end-1], rem_patch.upper_coords[2:end])]
         ds = cumsum(ds)
         push!(ds_arr, ds[end])
     end
@@ -17,7 +17,7 @@ end
 
 
 function ds_arr_over_coords(rem_patch)
-    ds = [sqrt((coord0.r - coord1.r) * (coord0.r - coord1.r) + (coord0.z - coord1.z) * (coord0.z - coord1.z)) for (coord0, coord1) in zip(rem_patch.mid_coords[1:end-1], rem_patch.mid_coords[2:end])]
+    ds = [sqrt((coord0.r - coord1.r) * (coord0.r - coord1.r) + (coord0.z - coord1.z) * (coord0.z - coord1.z)) for (coord0, coord1) in zip(rem_patch.upper_coords[1:end-1], rem_patch.upper_coords[2:end])]
     ds = cumsum(ds)
     pushfirst!(ds, 0.0)
     return ds
@@ -66,7 +66,7 @@ end
 
 # TODO: implement energy factor!
 
-function neb_method(coords_arr, indep_coords_arr, vol_patches_arr, rem_patches_arr, neb_coords_place::Vector{NEBCoordinatePlace}, ; μᵥ::Float64=floatmax(), μᵩ::Float64=floatmax(), initial_step_num::Int64=0, climbing_image::Int64=-1, initial_ΔEₘₐₓ::Float64=1.0, final_ΔEₘₐₓ::Float64=2.5e-3, remesh_spacing::Int64=1, mult_val::Float64=1.0, max_steps::Int64=-1)
+function neb_method(coords_arr, indep_coords_arr, vol_patches_arr, rem_patches_arr, neb_coords_place::Vector{NEBCoordinatePlace}, ; μᵥ::Float64=floatmax(), μᵩ::Float64=floatmax(), initial_step_num::Int64=0, climbing_image::Int64=-1, initial_ΔEₘₐₓ::Float64=1.0, final_ΔEₘₐₓ::Float64=2.5e-3, remesh_spacing::Int64=1, mult_val::Float64=1.0, max_steps::Int64=-1, aggressive_start::Int64=-1, c_tot_done = 1.0e-4)
     if climbing_image ≠ -1
         error("CI-NEB is not properly implemented at the moment")
     end
@@ -171,9 +171,9 @@ function neb_method(coords_arr, indep_coords_arr, vol_patches_arr, rem_patches_a
     v0, dtcurr, Np, αcurr = nothing, nothing, nothing, nothing
 
     curr_ΔEₘₐₓ = initial_ΔEₘₐₓ
-    counter___ = 0
-    counter__ = initial_step_num
-
+    counter___ = initial_step_num
+    counter__ = 0
+    
     if climbing_image ≠ -1
         c_tot = 10.0
     end
@@ -204,30 +204,31 @@ function neb_method(coords_arr, indep_coords_arr, vol_patches_arr, rem_patches_a
     end
 
     while true & ((counter___ < max_steps) || (max_steps == -1))
+
         c_tot = _multiplie_constraints(constrain_v_vol_patches, constrain_Φ_vol_patches, mult_val, update_λs=true, min_value=1.0e4)
 
         plt.plot([force_neb_(pos_arr[i], i) for i in 1:M], marker="o")
         plt.savefig("curr_neb.png")
-        plt.clf()
+        plt.close("all")
 
         plt.plot(_energy(), label="total", marker="o")
         plt.xlabel("ξ")
         plt.ylabel("F [pN nm]")
         plt.savefig("curr_energy.png")
-        plt.clf()
+        plt.close("all")
         plt.plot([calc_energy(vol_patches_arr[i], "Φing") - 0.25*DOMAINS_ENF_STR*DOMAINS_WIDTH for i in 1:M], label="Φing", marker="o")
         plt.xlabel("ξ")
         plt.ylabel("F [pN nm]")
         plt.savefig("curr_Φing.png")
-        plt.clf()
+        plt.close("all")
         plt.plot(prev_energy_arr.-energy_arr, marker="o")
         plt.plot(prev_energy_not_whole_arr.-energy_not_whole_arr, marker="x")
         plt.xlabel("ξ")
         plt.ylabel("ΔE [pN nm]")
         plt.savefig("curr_diff.png")
-        plt.clf()
-        
-        if counter__ % 500 == 0
+        plt.close("all")
+
+        if counter__ % 50 == 0
             plot_energy_path([energy(vol_patches, whole=false, include_constr=false) for vol_patches in vol_patches_arr], coords_arr, indep_coords_arr, neb_indices_arr)
             en_arr = [energy(vol_patches_arr[i], whole=false, include_constr=false) for i in 1:M]
             plt.plot(en_arr, label="w/o constr", marker="o")
@@ -237,7 +238,7 @@ function neb_method(coords_arr, indep_coords_arr, vol_patches_arr, rem_patches_a
             plt.xlabel("ξ")
             plt.ylabel("F [pN nm]")
             plt.savefig(EN_DIR*"/energy_"*string(counter___)*".svg")
-            plt.clf()
+            plt.close("all")
 
             en_arr_parts = Dict()
             for which in ["bending", "tilting", "stretching", "dsing", "selfing", "Φing"]
@@ -248,13 +249,13 @@ function neb_method(coords_arr, indep_coords_arr, vol_patches_arr, rem_patches_a
             plt.xlabel("ξ")
             plt.ylabel("ΔF [pN nm]")
             plt.savefig(EN_SEP_DIR*"/energy_sep_"*string(counter___)*".svg")
-            plt.clf()
+            plt.close("all")
 
             dist_arr = [norm(pos_arr[i][neb_indices_arr[i]].-pos_arr[i+1][neb_indices_arr[i+1]]) for i in 1:(M-1)]
             plt.plot(dist_arr, marker="o")
             plt.xlabel("ξ")
             plt.savefig(EN_SEP_DIR*"/dists_"*string(counter___)*".svg")
-            plt.clf()
+            plt.close("all")
 
             for j in 1:length(neb_indices_arr[1])
                 path_ = [pos_arr[i][neb_indices_arr[i]][j] for i in 1:M]
@@ -263,13 +264,13 @@ function neb_method(coords_arr, indep_coords_arr, vol_patches_arr, rem_patches_a
             plt.xlabel("ξ")
             plt.ylabel("x [nm]")
             plt.savefig(EN_SEP_DIR*"/path_"*string(counter___)*".svg")
-            plt.clf()
+            plt.close("all")
 
             plt.plot(prev_energy_arr.-energy_arr, marker="o")
             plt.xlabel("ξ")
             plt.ylabel("ΔE [pN nm]")
             plt.savefig(EN_SEP_DIR*"/energy_diff_"*string(counter___)*".svg")
-            plt.clf()
+            plt.close("all")
 
             # save all the data from above as a csv
             CSV.write(EN_DIR*"/energy"*string(counter___)*".csv", (Energy=en_arr, Energy_with_constr=en_arr_wo_Φ, En_diff=prev_energy_arr.-energy_arr, Bending=en_arr_parts["bending"], Tilting=en_arr_parts["tilting"], Stretching=en_arr_parts["stretching"], dsing=en_arr_parts["dsing"], Selfing=en_arr_parts["selfing"], Φing=en_arr_parts["Φing"]))
@@ -286,14 +287,13 @@ function neb_method(coords_arr, indep_coords_arr, vol_patches_arr, rem_patches_a
                 end
 
                 c0 = reduce(hcat, c0)
-                
 
                 for (idx, c_) in zip(idxs, eachrow(c0))
                     plt.plot(c_, label=string(idx), marker="o")
                 end
                 plt.legend()
                 plt.savefig(CONSTR_DIR*"/c0_"*string(counter___)*".svg")
-                plt.clf()
+                plt.close("all")
             end
 
             if constrain_Φ
@@ -313,7 +313,7 @@ function neb_method(coords_arr, indep_coords_arr, vol_patches_arr, rem_patches_a
                 end
                 plt.legend()
                 plt.savefig(CONSTR_DIR*"/c1_"*string(counter___)*".svg")
-                plt.clf()
+                plt.close("all")
             end
 
             plot_reaction(rem_patches_arr)
@@ -325,27 +325,32 @@ function neb_method(coords_arr, indep_coords_arr, vol_patches_arr, rem_patches_a
 
         # skip steps in high likelihood if the constraints are pretty well defined.
         avoid_remesh = (counter___ > 1) && ((c_tot < 1.0e-2) || !(constrain_v || constrain_Φ)) && (rand() < 0.5) && (!isnan(F))
-        
-        # remeshing if previous step was threw a NaN or by the schedule
-        if (!avoid_remesh) & ((((counter__ == 0) || (counter__ > 9)) && (counter__ % (remesh_spacing*(10^minimum([3,floor(log10(counter__ + 1))]))) == 0)) || isnan(F))
+
+        # Aggressive remesh every 10 steps until aggressive_start is reached
+        do_aggressive = (aggressive_start > 0) && (counter___ < aggressive_start)
+        aggressive_remesh = do_aggressive && (counter___ % 10 == 0)
+
+        # Standard remesh schedule
+        standard_remesh = (!do_aggressive) && (((counter__ == 0) || (counter__ > 9)) && (counter__ % (remesh_spacing*(10^minimum([3,floor(log10(counter__ + 1))]))) == 0))
+
+        # Remesh if needed
+        if ((!avoid_remesh) && (standard_remesh || isnan(F))) || aggressive_remesh
             for i in 1:M
-                coords_arr[i], indep_coords_arr[i], vol_patches_arr[i], rem_patches_arr[i] = remesh(rem_patches_arr[i])
+                coords_arr[i], indep_coords_arr[i], vol_patches_arr[i], rem_patches_arr[i] = remesh(rem_patches_arr[i], high_res_hemifusion_junction=counter___ > 100)
                 @static if DOMAINS
                     _minimize_Φ_for_domains(rem_patches_arr[i])
                     x_to_coords!(pos(coords_arr[i]), coords_arr[i], vol_patches_arr[i], update_en=true)
                 end
             end
-            
+
             constrain_v_vol_patches, constrain_Φ_vol_patches = _get_constrained_patches(vol_patches_arr)
-            
+
             neb_indices_arr = _get_placement_in_gradient(coords_arr, rem_patches_arr, neb_coords_place)
             energy_arr = [energy(vol_patches_arr[i], whole=true) for i in 1:M]
             if any([vol_patch.use_Φ for vol_patch in vol_patches_arr[1]])
                 println("Remeshed... Minimizing Φs")
                 _, _, _, _, _, _ = fire2(force_Φ_arr, set_arr, [pos(coords) for coords in coords_arr], max_steps=100, v0=nothing, dtcurr = nothing, Np = nothing, αcurr = nothing)
                 v0, dtcurr, Np, αcurr = nothing, nothing, nothing, nothing
-                #x, _, _ = quickmin(force_Φ_arr, set_arr, [pos(coords) for coords in coords_arr], max_steps=100, dt=1.0e-3)
-                #v0, F = nothing, 1.0  
             end
 
             v0 = nothing
@@ -354,12 +359,12 @@ function neb_method(coords_arr, indep_coords_arr, vol_patches_arr, rem_patches_a
             plt.xlabel("ξ")
             plt.ylabel("F [pN nm]")
             plt.savefig("curr_energy.png")
-            plt.clf()
+            plt.close("all")
             plt.plot([calc_energy(vol_patches_arr[i], "Φing") - 0.25*DOMAINS_ENF_STR*DOMAINS_WIDTH*DOMAINS for i in 1:M], label="Φing", marker="o")
             plt.xlabel("ξ")
             plt.ylabel("F [pN nm]")
             plt.savefig("curr_Φing.png")
-            plt.clf()  
+            plt.close("all")
         end
 
         pos_arr = [pos(coords) for coords in coords_arr]
@@ -379,7 +384,7 @@ function neb_method(coords_arr, indep_coords_arr, vol_patches_arr, rem_patches_a
         flush(stdout)
         
         dE = maximum(abs.(prev_energy_arr.-energy_arr))
-        not_done = (c_tot > 1.0e-4) || (dE > final_ΔEₘₐₓ)
+        not_done = (c_tot > c_tot_done) || (dE > final_ΔEₘₐₓ)
         reset = (dE < curr_ΔEₘₐₓ && counter__ >= 5 && curr_ΔEₘₐₓ > final_ΔEₘₐₓ) || (counter__ >= 10000 && curr_ΔEₘₐₓ == final_ΔEₘₐₓ)
 
         if !not_done || (!(constrain_v || constrain_Φ) && curr_ΔEₘₐₓ == final_ΔEₘₐₓ)
@@ -390,7 +395,7 @@ function neb_method(coords_arr, indep_coords_arr, vol_patches_arr, rem_patches_a
             continue
         end
 
-        curr_ΔEₘₐₓ = max(curr_ΔEₘₐₓ * 0.75, final_ΔEₘₐₓ)
+        curr_ΔEₘₐₓ = max(curr_ΔEₘₐₓ * 0.5, final_ΔEₘₐₓ)
         counter__ = 0
     end
 
@@ -469,21 +474,21 @@ function interpolate_wrt_neb(coords_arr, rem_patches_arr, neb_coords_place::Vect
                     rem_patches[i].lower_vol_patch.λᵩ = spl_λᵩs(ds)
                 end
             end
-            if rem_patches_div[1][i].midplane_area_patch ≠ nothing
-                # midplane area patch
+            if rem_patches_div[1][i].upper_area_patch ≠ nothing
+                # upper area patch
                 # area constraint
-                λᵥs = [rem_patches[i].midplane_area_patch.λᵥ for rem_patches in rem_patches_div]
+                λᵥs = [rem_patches[i].upper_area_patch.λᵥ for rem_patches in rem_patches_div]
                 # make cubic splines
                 spl_λᵥs = Spline1D(ds_arr, λᵥs)
                 for (ds, rem_patches) in zip(new_ds, rem_patches_arr_for_change)
-                    rem_patches[i].midplane_area_patch.λᵥ = spl_λᵥs(ds)
+                    rem_patches[i].upper_area_patch.λᵥ = spl_λᵥs(ds)
                 end
                 # composition constraint
-                λᵩs = [rem_patches[i].midplane_area_patch.λᵩ for rem_patches in rem_patches_div]
+                λᵩs = [rem_patches[i].upper_area_patch.λᵩ for rem_patches in rem_patches_div]
                 # make cubic splines
                 spl_λᵩs = Spline1D(ds_arr, λᵩs)
                 for (ds, rem_patches) in zip(new_ds, rem_patches_arr_for_change)
-                    rem_patches[i].midplane_area_patch.λᵩ = spl_λᵩs(ds)
+                    rem_patches[i].upper_area_patch.λᵩ = spl_λᵩs(ds)
                 end
             end
             if rem_patches_div[1][i].upper_water_patch ≠ nothing

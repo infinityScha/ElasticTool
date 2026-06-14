@@ -19,6 +19,8 @@ function _save_vol_patches(patches::Vector{VolumePatch}, filename::AbstractStrin
         println(file, "USE_PHI $(patch.use_Φ)")
         println(file, "CONSTR_PHI $(patch.constrain_Φ)")
         println(file, "PHI0 $(patch.Φ₀)")
+        println(file, "CONSTR_CHOL $(patch.constrain_chol)")
+        println(file, "CHOL_PATCH $(patch.chol_patch)")
         println(file, "MU_V $(patch.μᵥ)")
         println(file, "LAMBDA_V $(patch.λᵥ)")
         println(file, "MU_PHI $(patch.μᵩ)")
@@ -85,10 +87,10 @@ function _save_rem_patches(patches::Vector{RemeshingPatch}, filename::AbstractSt
         end
         println(file, "FIXED_MIDPLANE_R ", patch.fixed_midplane_r)
         println(file, "FIXED_MIDPLANE_Z ", patch.fixed_midplane_z)
-        if patch.midplane_area_patch === nothing
-            println(file, "MIDPLANE_AREA_PATCH NOTHING")
+        if patch.upper_area_patch === nothing
+            println(file, "UPPER_AREA_PATCH NOTHING")
         else
-            println(file, "MIDPLANE_AREA_PATCH ", patch.midplane_area_patch.idx)
+            println(file, "UPPER_AREA_PATCH ", patch.upper_area_patch.idx)
         end
         println(file, "END REMPATCH ", patch_number)
     end
@@ -130,6 +132,8 @@ function _load_vol_patches(filename::AbstractString)
     local use_Φ
     local constrain_Φ
     local Φ₀
+    local constrain_chol
+    local chol_patch
     local μᵥ
     local λᵥ
     local μᵩ
@@ -169,6 +173,10 @@ function _load_vol_patches(filename::AbstractString)
                 constrain_Φ = parse(Bool, parts[2])
             elseif keyword == "PHI0"
                 Φ₀ = parse(Float64, parts[2])
+            elseif keyword == "CONSTR_CHOL"
+                constrain_chol = parse(Bool, parts[2])
+            elseif keyword == "CHOL_PATCH"
+                chol_patch = parse(Bool, parts[2])
             elseif keyword == "MU_V"
                 μᵥ = parse(Float64, parts[2])
             elseif keyword == "LAMBDA_V"
@@ -204,7 +212,7 @@ function _load_vol_patches(filename::AbstractString)
             elseif keyword == "SELF_INTERACTIONS"
                 self_interactions = parse(Bool, parts[2])
             elseif keyword == "END"
-                patch = VolumePatch(idx, VolumeElement{VolumePatch}[], constrain_v, v₀, constrain_s, use_Φ, constrain_Φ, Φ₀, 0.0, 0.0, 0.0, μᵥ, λᵥ, μᵩ, λᵩ, κ, κᵍ, Jₛ, kₜ, Kₐ, h₀, κᴵ, κᵍᴵ, Jₛᴵ, kₜᴵ, Kₐᴵ, h₀ᴵ, self_interactions, 0.0)
+                patch = VolumePatch(idx, VolumeElement{VolumePatch}[], constrain_v, v₀, constrain_s, use_Φ, constrain_Φ, Φ₀, constrain_chol, chol_patch, 0.0, 0.0, 0.0, μᵥ, λᵥ, μᵩ, λᵩ, κ, κᵍ, Jₛ, kₜ, Kₐ, h₀, κᴵ, κᵍᴵ, Jₛᴵ, kₜᴵ, Kₐᴵ, h₀ᴵ, self_interactions, 0.0)
                 push!(patches, patch)
             end
         end
@@ -245,9 +253,9 @@ function load_state(coords_filename::AbstractString, vol_patches_filename::Abstr
    local lower_water_patch 
    local fixed_midplane_r 
    local fixed_midplane_z
-   local midplane_area_patch
+   local upper_area_patch
 
-   midplane_area_patch = nothing
+   upper_area_patch = nothing
 
     open(rem_patch_filename, "r") do file
         for line in eachline(file)
@@ -304,14 +312,14 @@ function load_state(coords_filename::AbstractString, vol_patches_filename::Abstr
                 fixed_midplane_r = parse(Bool, parts[2])
             elseif keyword == "FIXED_MIDPLANE_Z"
                 fixed_midplane_z = parse(Bool, parts[2])
-            elseif keyword == "MIDPLANE_AREA_PATCH"
+            elseif keyword == "MIDPLANE_AREA_PATCH" || keyword == "UPPER_AREA_PATCH"
                 if parts[2] == "NOTHING"
-                    midplane_area_patch = nothing
+                    upper_area_patch = nothing
                 else
-                    midplane_area_patch = vol_patches[findfirst(==(parse(Int, parts[2])), vol_patch_indices)]
+                    upper_area_patch = vol_patches[findfirst(==(parse(Int, parts[2])), vol_patch_indices)]
                 end
             elseif keyword == "END"
-                patch = RemeshingPatch(upper_coords, mid_coords, lower_coords, resolution, upper_vol_patch, lower_vol_patch, upper_water_patch, lower_water_patch, fixed_midplane_r=fixed_midplane_r, fixed_midplane_z=fixed_midplane_z, midplane_area_patch=midplane_area_patch)
+                patch = RemeshingPatch(upper_coords, mid_coords, lower_coords, resolution, upper_vol_patch, lower_vol_patch, upper_water_patch, lower_water_patch, fixed_midplane_r=fixed_midplane_r, fixed_midplane_z=fixed_midplane_z, upper_area_patch=upper_area_patch)
                 push!(patches, patch)
             end
         end
@@ -469,3 +477,29 @@ end
 
 change_vol_patch_property_in_string(dir::AbstractString, M::Int64, patch_idx::Int64, property::AbstractString, new_value) = _change_patch_property_in_string(dir, M, true, patch_idx, property, new_value)
 change_rem_patch_property_in_string(dir::AbstractString, M::Int64, patch_idx::Int64, property::AbstractString, new_value) = _change_patch_property_in_string(dir, M, false, patch_idx, property, new_value)
+
+function get_coords_idx_from_rem_patch(filename::AbstractString, rem_patch_idx::Int, which::AbstractString)
+    file_contents = readlines(filename)  # Read as lines
+
+    # Find patch block line range
+    patch_start_idx = findfirst(x -> occursin("REMPATCH $rem_patch_idx", x), file_contents)
+    patch_end_idx = findfirst(x -> occursin("END REMPATCH $rem_patch_idx", x), file_contents)
+
+    if patch_start_idx === nothing || patch_end_idx === nothing
+        error("Remeshing patch with index $rem_patch_idx not found.")
+    end
+
+    # Slice out the relevant patch lines
+    patch_lines = file_contents[patch_start_idx:patch_end_idx]
+
+    # Find the line with the correct coords
+    keyword = uppercase(which) * "_COORDS"
+    coord_line = findfirst(x -> startswith(x, keyword), patch_lines)
+    if coord_line === nothing
+        return Int[]
+    end
+
+    # Get the line and parse everything after the keyword
+    tokens = split(patch_lines[coord_line])
+    return parse.(Int, tokens[2:end])  # skip the "UPPER_COORDS" etc
+end

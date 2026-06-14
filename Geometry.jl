@@ -48,6 +48,8 @@ mutable struct VolumePatch <: AbsVolumePatch
     const use_Φ::Bool
     const constrain_Φ::Bool
     const Φ₀::Float64
+    const constrain_chol::Bool
+    const chol_patch::Bool
     total_volume::Float64
     total_area::Float64
     total_Φ::Float64
@@ -82,7 +84,15 @@ function LeafletPatch(κ::Float64, κᵍ::Float64, Jₛ::Float64, kₜ::Float64,
         VolumeElement[],
         constrain_v,
         v₀,
-        false,false,false,0.0,0.0,0.0,0.0,
+        false, # constrain_s
+        false, # use_Φ
+        false, # constrain_Φ
+        0.0, # Φ₀
+        false, # constrain_chol
+        false, # chol_patch
+        0.0, # total_volume
+        0.0, # total_area
+        0.0, # total_Φ
         1.0e2, 0.0, # μᵥ, λᵥ
         1.0e6, 0.0, # μᵩ, λᵩ
         κ,κᵍ,Jₛ,kₜ,Kₐ,h₀,
@@ -109,12 +119,74 @@ function LeafletPatch(κ::Float64, κᵍ::Float64, Jₛ::Float64, kₜ::Float64,
         true,
         constrain_Φ, 
         Φ₀,
+        false,
+        false,
         0.0,0.0,0.0,
         1.0e2, 0.0, # μᵥ, λᵥ
         1.0e6, 0.0, # μᵩ, λᵩ
         κ,Jₛ,κᵍ,kₜ,Kₐ,h₀,
         κᴵ,Jₛᴵ,κᵍᴵ,kₜᴵ,Kₐᴵ,h₀ᴵ,
         self_interactions,
+        0.0
+    )
+    counter_volume_patch += 1
+    return obj
+end
+
+"""
+Creates a volume patch for a leaflet with a Φ field over it for cholesterol concentration.
+v₀ and Φ₀ are the initial (as in, what would be its value without flip-flops) of the volume and (volumetric) concentration.
+"""
+function LeafletPatchWithCholesterol(κ::Float64, κᵍ::Float64, Jₛ::Float64, kₜ::Float64, Kₐ::Float64, h₀::Float64, κᴵ::Float64, Jₛᴵ::Float64, κᵍᴵ::Float64, kₜᴵ::Float64, Kₐᴵ::Float64, h₀ᴵ::Float64, v₀::Float64, Φ₀::Float64)
+    global counter_volume_patch
+    obj = VolumePatch(
+        counter_volume_patch,
+        VolumeElement[],
+        true,
+        v₀,
+        false,
+        true,
+        false, 
+        Φ₀,
+        true,
+        false,
+        0.0,0.0,0.0,
+        1.0e2, 0.0, # μᵥ, λᵥ
+        0.0, 0.0, # μᵩ, λᵩ
+        κ,Jₛ,κᵍ,kₜ,Kₐ,h₀,
+        κᴵ,Jₛᴵ,κᵍᴵ,kₜᴵ,Kₐᴵ,h₀ᴵ,
+        false,
+        0.0
+    )
+    counter_volume_patch += 1
+    return obj
+end
+
+"""
+Creates a volume patch for the cholesterol patch which is shared between the leaflets.
+vᵘ⁽ˡ⁾₀ and Φᵘ⁽ˡ⁾₀ are the initial (as in, what would be its value without flip-flops) of the volume and (volumetric) concentration of the corresponding leaflet.
+"""
+function CholesterolPatch(vᵘ₀::Float64, Φᵘ₀::Float64, vˡ₀::Float64, Φˡ₀::Float64)
+    global counter_volume_patch
+    v₀ = vᵘ₀ + vˡ₀ # total volume
+    Φ₀ = (Φᵘ₀*vᵘ₀ + Φˡ₀*vˡ₀)/v₀ # weighted average
+    obj = VolumePatch(
+        counter_volume_patch,
+        VolumeElement[],
+        true,
+        v₀,
+        false,
+        true,
+        false, 
+        Φ₀,
+        true,
+        true,
+        0.0,0.0,0.0,
+        1.0e2, 0.0, # μᵥ, λᵥ
+        0.0, 0.0, # μᵩ, λᵩ
+        0.0,0.0,0.0,0.0,0.0,0.0,
+        0.0,0.0,0.0,0.0,0.0,0.0,
+        false,
         0.0
     )
     counter_volume_patch += 1
@@ -131,7 +203,7 @@ function WaterPatch(v₀::Float64)
         VolumeElement[],
         true,
         v₀,
-        false,false,false,0.0,0.0,0.0,0.0,
+        false,false,false,0.0,false,false,0.0,0.0,0.0,
         1.0e2, # μᵥ
         0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,false,0.0
     )
@@ -149,8 +221,26 @@ function AreaPatch(s₀::Float64)
         VolumeElement[],
         true, s₀,
         true,
-        false,false,0.0,0.0,0.0,0.0,
+        false,false,0.0,false,false,0.0,0.0,0.0,
         1.0e2, # μᵥ
+        0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,false,0.0
+    )
+    counter_volume_patch += 1
+    return obj
+end
+
+"""
+Creates a patch for defining Nanodroplet tension. γₙ is in units of pN/nm.
+"""
+function AreaTensionPatch(γₙ::Float64)
+    global counter_volume_patch
+    obj = VolumePatch(
+        counter_volume_patch,
+        VolumeElement[],
+        false, 0.0,
+        true,
+        false,false,0.0,false,false,0.0,0.0,0.0,
+        γₙ, # μᵥ
         0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,false,0.0
     )
     counter_volume_patch += 1
@@ -168,6 +258,8 @@ function VolumePatchLike(vol_patch::VolumePatch)
         vol_patch.use_Φ,
         vol_patch.constrain_Φ, 
         vol_patch.Φ₀,
+        vol_patch.constrain_chol,
+        vol_patch.chol_patch,
         0.0,0.0,0.0,
         vol_patch.μᵥ,vol_patch.λᵥ,vol_patch.μᵩ,vol_patch.λᵩ,
         vol_patch.κ,vol_patch.κᵍ,vol_patch.Jₛ,vol_patch.kₜ,vol_patch.Kₐ,vol_patch.h₀,
